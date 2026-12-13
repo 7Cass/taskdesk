@@ -24,6 +24,8 @@ struct NewTaskView: View {
     @State private var providers: [ProviderUsage] = []
     @State private var pickingModel = false
     @State private var error: String?
+    /// The project of a draft that did not start and came back here (when New task opened outside a project).
+    @State private var draftProject: String?
     @FocusState private var focused: Bool
     // Held, not observed (see TaskDetailView): only the voice row below observes them.
     @State private var dictation = Dictation()
@@ -134,6 +136,11 @@ struct NewTaskView: View {
                     }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
+                // More drafts that did not start wait: one comes back each time New task opens empty (web NewSession).
+                if !store.waitingDrafts.isEmpty {
+                    Text(prompt.isEmpty ? tr("Reopen New task to recover the saved draft.") : tr("Send or clear this draft, then reopen New task to recover the previous one."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             .sheet(isPresented: $pickingModel) {
                 if let api = store.api {
@@ -162,11 +169,17 @@ struct NewTaskView: View {
             .onAppear { DictationJobs.shared.show(DictationJobs.newTask) { said in prompt = LiveSpeech.join(prompt, said) } }
             .onDisappear { DictationJobs.shared.hide(DictationJobs.newTask) }
             .task {
-                if let d = store.newTaskDraft, prompt.isEmpty {
-                    prompt = d
-                    if let id = store.newTaskDraftId { kept = (id, d) }
-                    store.newTaskDraft = nil
-                    store.newTaskDraftId = nil
+                // Chosen once, on opening: a start that fails later never changes the text being typed.
+                if prompt.isEmpty {
+                    if let d = store.newTaskDraft {
+                        prompt = d
+                        store.newTaskDraft = nil
+                    } else if let w = WaitingDraft.take(&store.waitingDrafts, project: project?.id) {
+                        prompt = w.text
+                        kept = (w.id, w.text)
+                        draftProject = w.projectId
+                        error = w.error
+                    }
                 }
                 takeShared()
                 #if DEBUG
@@ -319,7 +332,7 @@ struct NewTaskView: View {
         let files = self.files
         let cwd = self.cwd, place = self.place, incognito = self.incognito
         let pick = incognito ? nil : model, picks = incognito ? [:] : traits
-        let projectId = project?.id
+        let projectId = project?.id ?? draftProject
         // The new task shows under its project at once (the projects are read again only every 20 s).
         if let projectId, !incognito { store.projects?.taskProjects[id] = projectId }
         if let file {
@@ -354,9 +367,9 @@ struct NewTaskView: View {
                     return
                 }
                 store.drop(id)
-                store.newTaskDraft = text
-                store.newTaskDraftId = id
-                store.failure = tr("The task did not start: {message}", ["message": error.localizedDescription])
+                let why = tr("The task did not start: {message}", ["message": error.localizedDescription])
+                store.waitingDrafts.append(WaitingDraft(text: text, id: id, projectId: incognito ? nil : projectId, error: why))
+                store.failure = why
             }
         }
     }
@@ -368,6 +381,8 @@ struct SettingsView: View {
     @AppStorage(LinkOpening.key) private var linksInApp = false
     /// Settings › Tasks and replies. `-demoBehavior 1` opens it (screenshots).
     @State private var showBehavior = UserDefaults.standard.bool(forKey: "demoBehavior")
+    /// Settings › Environments (the map). `-demoEnvironments 1` opens it (screenshots).
+    @State private var showEnvironments = UserDefaults.standard.bool(forKey: "demoEnvironments")
     /// Settings › Profile (name, language, notifications). `-demoNotifications 1` opens it (screenshots).
     @State private var showProfile = UserDefaults.standard.bool(forKey: "demoNotifications")
     /// Server mode: the computer's state for the Your computer row (the page itself is MacView).
@@ -376,6 +391,10 @@ struct SettingsView: View {
     @State private var serverUpdate: ServerUpdate?
     /// SERVER = DESKTOP = MOBILE: set when this app is not on the server's channel (server/track.ts).
     @State private var track: TrackReport?
+    /// The side products' switches and use: Chat apps shows while the personal assistant is on and a messenger is offered.
+    @State private var facts: FeatureFacts?
+    /// Keys that need the person (a missing value, a failed check), for the Keys row.
+    @State private var keysNeed = 0
     @Environment(\.dismiss) private var dismiss
 
     /// In the Settings tab of the list (its own stack is the list's): a large title and no Done.
@@ -389,7 +408,7 @@ struct SettingsView: View {
 
     private var content: some View {
         // The same tree as the web's Settings (web/settings.cases.json, SettingsTree.swift): the profile on top, then
-        // the groups You, AI, Access, Devices and Taskdesk with their sections in order.
+        // the groups Preferences, AI, Access, Devices and Taskdesk with their sections in order.
         Form {
             Section {
                 Button { showProfile = true } label: { profileCard }
@@ -408,7 +427,10 @@ struct SettingsView: View {
         .task { if Host.isServer, let api = store.api { mac = try? await api.mac() } }
         .task { if Host.isServer, !isDemo, let api = store.api { serverUpdate = try? await api.serverUpdate() } }
         .task { if !isDemo, let api = store.api { track = try? await api.track() } }
+        .task { if !isDemo, let api = store.api { facts = try? await FeatureFacts.load(api) } }
+        .task { if !isDemo, let api = store.api { keysNeed = (try? await api.secretsNeeds()) ?? 0 } }
         .navigationDestination(isPresented: $showBehavior) { BehaviorView() }
+        .navigationDestination(isPresented: $showEnvironments) { DevicesView() }
         .navigationDestination(isPresented: $showProfile) { ProfileView() }
         .navigationBarTitleDisplayMode(inTab ? .large : .inline)
         .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } } } }
@@ -422,6 +444,14 @@ struct SettingsView: View {
         case "connectors": return store.pairing != nil && !isDemo
         // Only when the server has protected connectors or website logins (older servers: always).
         case "passwords": return store.showProtected
+        // The pages below talk to the server; the demo has none of their calls.
+        case "features", "memory", "secrets", "webhooks": return store.pairing != nil && !isDemo
+        // Like the web: only while the personal assistant is on and this server offers a messenger.
+        case "chats": return !isDemo && facts.map { !ChatApp.list($0).isEmpty } == true
+        // The server browser; a single computer's agents use that computer's own Chrome, set up there.
+        case "browser": return Host.isServer && !isDemo
+        // Admins of a shared server only (GET/POST /api/people-admin refuse everyone else).
+        case "people": return store.multiplayer && store.me?.admin == true && !isDemo
         default: return true
         }
     }
@@ -465,6 +495,38 @@ struct SettingsView: View {
             NavigationLink { UsageReportView() } label: { rowLabel(e) }
         case "care":
             NavigationLink { CareView() } label: { rowLabel(e) }
+        case "features":
+            NavigationLink { FeaturesView() } label: { rowLabel(e) }
+        case "memory":
+            NavigationLink { MemoryView() } label: { rowLabel(e) }
+        case "chats":
+            NavigationLink { ChatAppsView() } label: {
+                let apps = facts.map(ChatApp.list) ?? []
+                let linked = apps.filter { $0.state == tr("Linked") }.count
+                HStack {
+                    Label(tr(e.key), systemImage: e.icon)
+                    Spacer()
+                    if apps.contains(where: \.warn) {
+                        Text(tr("Needs you")).font(.caption.weight(.semibold)).foregroundStyle(.red)
+                    } else if linked > 0 {
+                        Text(tr("{n} linked", ["n": linked])).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        case "secrets":
+            NavigationLink { SecretsView() } label: {
+                HStack {
+                    Label(tr(e.key), systemImage: e.icon)
+                    Spacer()
+                    if keysNeed > 0 { Text(tr("{n} need you", ["n": keysNeed])).font(.caption.weight(.semibold)).foregroundStyle(.red) }
+                }
+            }
+        case "webhooks":
+            NavigationLink { WebhooksView() } label: { rowLabel(e) }
+        case "browser":
+            NavigationLink { AgentBrowserView() } label: { rowLabel(e) }
+        case "people":
+            NavigationLink { PeopleView() } label: { rowLabel(e) }
         default:
             EmptyView()
         }
@@ -535,6 +597,8 @@ struct ProfileView: View {
                         .onSubmit { Task { await saveName() } }
                         .disabled(store.api == nil)
                 }
+                // The person's picture, on a shared server only (the web's Profile picture row).
+                if store.me?.multiplayer == true { ProfilePictureRow { error = $0 } }
                 if let me = store.me, me.multiplayer, let who = me.person ?? me.name {
                     LabeledContent(tr(P.signedInAs), value: me.admin == true ? tr("{name} · admin", ["name": who]) : who)
                 }
@@ -592,6 +656,9 @@ struct ProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await push.refreshPermission() }
         .onAppear { nameDraft = store.me?.shownName ?? "" }
+        // The page opened before the server said who the phone is (or the name changed elsewhere): the field follows,
+        // unless the person is typing in it.
+        .onChange(of: store.me?.shownName) { _, name in if !nameFocused { nameDraft = name ?? "" } }
         .onChange(of: nameFocused) { _, focused in if !focused { Task { await saveName() } } }
     }
 
@@ -665,19 +732,44 @@ struct BehaviorView: View {
     @AppStorage(Haptics.key) private var haptics = true
     @State private var chipError: String?
     @State private var voiceError: String?
+    /// The person's own switches on the server (urgency, Bots, only my tasks, default folder, follow-ups, runs, compact).
+    @State private var personal: PersonalSettings?
+    @State private var personalError: String?
     private typealias B = SettingsTree.Behavior
 
     var body: some View {
         Form {
             Section {
+                if personal != nil {
+                    Toggle(tr(B.sortByUrgency), isOn: personalBinding(\.smartOrder, "smartOrder"))
+                        .tint(Palette.live)
+                }
                 Toggle(tr(B.nextTask), isOn: $autoNext)
                     .tint(Palette.live)
                 if store.me != nil {
                     Toggle(tr(B.workingSeparately), isOn: Binding(get: { store.me?.workingChip == true }, set: { on in Task { await setWorkingChip(on: on) } }))
                         .tint(Palette.live)
                 }
+                if personal != nil {
+                    Toggle(tr(B.showBots), isOn: personalBinding(\.bots, "bots"))
+                        .tint(Palette.live)
+                    // Only on a shared server, where the list has a Mine / Everyone switch.
+                    if store.me?.multiplayer == true {
+                        Toggle(tr(B.onlyMine), isOn: personalBinding(\.onlyMine, "onlyMine"))
+                            .tint(Palette.live)
+                    }
+                }
             } header: { Text(tr(B.taskList)) } footer: {
-                Text(chipError ?? tr("Next task: after a decision, the next task that needs you opens by itself. This device only. Working: its own chip next to Needs you. On all your devices."))
+                Text(chipError ?? personalError ?? tr("Next task: after a decision, the next task that needs you opens by itself. This device only. Working: its own chip next to Needs you. On all your devices.") + " " + tr("Urgency: the most important tasks in Needs you come first. Bots: off hides them for you, your Bots keep waking up. Only my tasks: no Mine / Everyone switch."))
+            }
+            if let p = personal {
+                Section {
+                    DefaultFolderRow(value: p.defaultFolder) { path in Task { await setPersonal("defaultFolder", path.map { $0 as Any } ?? NSNull()) } }
+                    Toggle(tr(B.sameTask), isOn: personalBinding(\.sameTask, "sameTask"))
+                        .tint(Palette.live)
+                } header: { Text(tr(B.agents)) } footer: {
+                    Text(tr("Default folder: new tasks with the Automatic folder start here when your message names no project. Follow-ups: agents start no new task for a follow-up and propose no splits. On all your devices."))
+                }
             }
             Section {
                 if store.me != nil {
@@ -704,9 +796,41 @@ struct BehaviorView: View {
             } header: { Text(tr(B.thisDevice)) } footer: {
                 Text(tr("Full width: on a wide screen a task opens with the chat over the whole width. Quick link: a page one tap away in the list, e.g. your intranet. This device only."))
             }
+            if personal != nil {
+                Section {
+                    Toggle(tr(B.quietFyi), isOn: personalBinding(\.quietFyi, "quietFyi"))
+                        .tint(Palette.live)
+                    Picker(tr(B.compactAt), selection: personalBinding(\.fullContext, "fullContext")) {
+                        Text("400k").tag(false)
+                        Text("1M").tag(true)
+                    }
+                } header: { Text(tr(B.advanced)) } footer: {
+                    Text(tr("Runs: a workflow run or a Bot's wake-up with only a low-impact report goes back to Scheduled or Bots; the report stays in its chat. Compact: 400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. On all your devices."))
+                }
+            }
         }
         .navigationTitle(tr(SettingsTree.entry("behavior").key))
         .navigationBarTitleDisplayMode(.inline)
+        .task { personal = try? await store.api?.personalSettings() }
+    }
+
+    /// A switch of the person's own settings: moves at once, a failed call moves it back and shows the error.
+    private func personalBinding(_ path: WritableKeyPath<PersonalSettings, Bool>, _ key: String) -> Binding<Bool> {
+        Binding(get: { personal?[keyPath: path] ?? false }, set: { on in Task { await setPersonal(key, on, path: path) } })
+    }
+
+    private func setPersonal(_ key: String, _ value: Any, path: WritableKeyPath<PersonalSettings, Bool>? = nil) async {
+        guard let api = store.api, let before = personal else { return }
+        if let path, let on = value as? Bool { personal?[keyPath: path] = on }
+        personalError = nil
+        do {
+            personal = try await api.setPersonal(key, value)
+            // The Bots tab and the list's people come and go with these: read what the server answers for this phone again.
+            if key == "bots" || key == "onlyMine" { await store.loadMe() }
+        } catch {
+            personal = before
+            personalError = error.localizedDescription
+        }
     }
 
     /// Instant like setWorkingChip.
@@ -743,6 +867,10 @@ struct VoiceView: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var liveText = LiveText.shared
     @AppStorage(SpeechToText.key) private var speechToText = SpeechToText.standard
+    /// The person's languages, dictionary and snippets on the server (GET /api/speech/prefs).
+    @State private var prefs: DictationPrefs.Prefs?
+    @State private var appLanguage = "en"
+    @State private var loadError: String?
     private typealias V = SettingsTree.Voice
 
     var body: some View {
@@ -756,13 +884,35 @@ struct VoiceView: View {
                     Text(SpeechToText.deviceAvailable ? tr("This {device} (Apple, on device)", ["device": Device.name]) : tr("This {device} · Needs iOS 26", ["device": Device.name])).tag(SpeechToText.device)
                 }
                 .disabled(!SpeechToText.deviceAvailable)
+                DictationTestRow()
+                if prefs != nil {
+                    NavigationLink {
+                        DictationLanguagesView(appLanguage: appLanguage, languages: Binding(get: { prefs?.languages ?? [] }, set: { prefs?.languages = $0 }))
+                    } label: {
+                        LabeledContent(tr(V.languages), value: DictationLanguagesView.summary(prefs?.languages ?? [], app: appLanguage))
+                    }
+                }
                 Picker(tr(V.liveText), selection: $liveText.language) { ForEach(LiveText.languages, id: \.id) { Text($0.name).tag($0.id) } }
             } footer: {
-                Text(note)
+                Text(loadError ?? note)
+            }
+            if prefs != nil {
+                DictionarySection(words: Binding(get: { prefs?.words ?? [] }, set: { prefs?.words = $0 }))
+                SnippetsSection(snippets: Binding(get: { prefs?.snippets ?? [] }, set: { prefs?.snippets = $0 }))
             }
         }
         .navigationTitle(tr(SettingsTree.entry("voice").key))
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard let api = store.api else { return }
+            do {
+                let p = try await api.dictationPrefs()
+                prefs = p.prefs
+                appLanguage = p.appLanguage
+            } catch {
+                loadError = error.localizedDescription
+            }
+        }
     }
 
     /// The footer: what each row does, and the scope.

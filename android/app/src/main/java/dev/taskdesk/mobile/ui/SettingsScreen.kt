@@ -96,6 +96,23 @@ class SettingsActions(
     val saveName: (suspend (String) -> String)? = null,
     /** Settings › Profile › Task names in the app's language. */
     val namesInAppLanguage: (Boolean) -> Unit = {},
+    /** Settings › Tasks and replies: the person's own switches and default folder (GET/POST /api/settings/personal, one key at a time). */
+    val loadPersonal: (suspend () -> kotlinx.serialization.json.JsonObject)? = null,
+    val savePersonal: (suspend (String, Any?) -> kotlinx.serialization.json.JsonObject)? = null,
+    val folders: (suspend () -> List<dev.taskdesk.mobile.api.Folder>)? = null,
+    /** Settings › Profile › Profile picture (a shared server only). */
+    val loadPicture: (suspend () -> dev.taskdesk.mobile.api.ProfilePicture)? = null,
+    val savePicture: (suspend (Map<String, Any?>) -> dev.taskdesk.mobile.api.ProfilePicture)? = null,
+    /** Settings › Dictation: languages, dictionary and snippets (GET/POST /api/speech/prefs), and a test recording's text. */
+    val loadSpeech: (suspend () -> dev.taskdesk.mobile.api.SpeechState)? = null,
+    val saveSpeech: (suspend (Map<String, Any?>) -> dev.taskdesk.mobile.api.SpeechPrefs)? = null,
+    val testDictation: (suspend (ByteArray) -> String)? = null,
+    /** A raw call to the phone listener (Api.call): the pages' rows that read and save as the web does. null: the demo. */
+    val call: (suspend (String, String, Map<String, Any?>?) -> String)? = null,
+    /** Every provider's models (GET /api/models): Settings › AI models › Preferred AI model. */
+    val models: (suspend () -> List<dev.taskdesk.mobile.api.Model>)? = null,
+    /** Settings › Agent browser › Live view: the server browser's live view (the Browser tab). */
+    val openBrowser: (() -> Unit)? = null,
 )
 
 /** Which page of Settings is open (Profile, Behavior, Voice, AI models, Care, its reported bugs); it stays while another
@@ -106,7 +123,7 @@ object SettingsNav {
 
 /**
  * Settings, the same tree on web, iPhone and Android (web/settings.cases.json, SettingsTree.kt): the profile card, then
- * the groups You, AI, Access, Devices and Taskdesk with their sections in the spec's order. A section the app cannot
+ * the groups Preferences, AI, Access, Devices and Taskdesk with their sections in the spec's order. A section the app cannot
  * show right now (the demo, no computer paired) is left out, never moved.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -128,6 +145,13 @@ fun SettingsScreen(
     val demo = pairing?.isDemo ?: server.contains(dev.taskdesk.mobile.Demo.HOST)
     var serverState by remember { mutableStateOf<ServerState?>(null) }
     androidx.compose.runtime.LaunchedEffect(actions.loadServer != null) { serverState = actions.loadServer?.invoke() }
+    // Chat apps lists the messengers the server offers while the personal assistant is on (loadChatApps); none: no row.
+    var chatApps by remember { mutableStateOf<List<ChatApp>>(emptyList()) }
+    var chatAppsSeq by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(actions.call != null, chatAppsSeq) { chatApps = actions.call?.let { loadChatApps(it) }.orEmpty() }
+    val isServer = serverState?.isServer ?: (me?.multiplayer == true)
+    // The web's amAdmin(): everyone on a single-person install, else the server's admins.
+    val admin = me?.multiplayer != true || me.admin == true
     val page = SettingsNav.page
     if (page != null) {
         val close = { SettingsNav.page = null }
@@ -135,7 +159,7 @@ fun SettingsScreen(
         when (page) {
             "profile" -> ProfilePage(me, offline, demo, actions, close)
             "behavior" -> BehaviorPage(me, autoNext, offline, actions, close)
-            "voice" -> VoicePage(me, serverState?.isServer ?: (me?.multiplayer == true), close)
+            "voice" -> VoicePage(me, serverState?.isServer ?: (me?.multiplayer == true), offline, actions, close)
             "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close)
             "care" -> CarePage(
                 actions.loadCare, actions.setCare, offline, bugReports, actions.reportBug,
@@ -147,6 +171,15 @@ fun SettingsScreen(
                 onBack = close,
             )
             "care/bugs" -> BugReportsListPage(bugReports?.reports.orEmpty(), actions.openTask) { SettingsNav.page = "care" }
+            "features" -> actions.call?.let { FeaturesPage(it, isServer, offline) { chatAppsSeq++; close() } } ?: close()
+            "memory" -> actions.call?.let { MemoryPage(it, offline, close) } ?: close()
+            "chats" -> ChatAppsPage(chatApps, onOpen = { SettingsNav.page = "chats/$it" }, onBack = close)
+            "chats/whatsapp" -> actions.call?.let { WhatsAppPage(it, me, offline, onChanged = { chatAppsSeq++ }) { SettingsNav.page = "chats" } } ?: close()
+            "chats/telegram", "chats/slack", "chats/discord", "chats/email" -> actions.call?.let { MessengerPage(it, page.removePrefix("chats/"), offline, actions.openUrl, onChanged = { chatAppsSeq++ }) { SettingsNav.page = "chats" } } ?: close()
+            "secrets" -> actions.call?.let { SecretsPage(it, offline, close) } ?: close()
+            "webhooks" -> actions.call?.let { WebhooksPage(it, offline, close) } ?: close()
+            "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, close) } ?: close()
+            "people" -> actions.call?.let { PeoplePage(it, offline, close) } ?: close()
             else -> close()
         }
         return
@@ -170,6 +203,14 @@ fun SettingsScreen(
         }
         "usage" -> actions.usageReport?.let { null to it }
         "care" -> null to { SettingsNav.page = "care" }
+        // The sections that read and save through the phone listener (SettingsSections.kt): not in the demo (no `call`).
+        "features", "memory", "secrets", "webhooks" -> actions.call?.let { null to { SettingsNav.page = id } }
+        // Chat apps: while the personal assistant is on and the server offers a messenger (the web's `chatApps`).
+        "chats" -> if (actions.call != null && chatApps.isNotEmpty()) chatApps.count { it.state == tr("Linked") }.takeIf { it > 0 }?.let { tr("{n} linked", "n" to it) } to { SettingsNav.page = "chats" } else null
+        // Agent browser: the server's browser (a single computer's Taskdesk Chrome is set up on that computer).
+        "browser" -> if (actions.call != null && isServer) null to { SettingsNav.page = "browser" } else null
+        // Team: admins of a shared server only, as on the web.
+        "people" -> if (actions.call != null && me?.multiplayer == true && me.admin == true) null to { SettingsNav.page = "people" } else null
         else -> null
     }
     Scaffold(

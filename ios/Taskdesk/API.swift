@@ -248,6 +248,64 @@ struct MacClosing: Decodable { var moving: Int; var working: Int }
 
 /// "Run on my Mac without asking" (commands, shell syntax, file writes, moves to the Mac).
 struct MacAuto: Codable, Equatable { var on: Bool }
+/// GET /api/settings/personal (server/routes/settings.ts): the person's own switches of Settings › Tasks and replies.
+struct PersonalSettings: Decodable, Equatable {
+    var smartOrder: Bool
+    var bots: Bool
+    var onlyMine: Bool
+    var sameTask: Bool
+    var quietFyi: Bool
+    var fullContext: Bool
+    /// A path in the person's home (`~/…`), nil: none (their projects folder).
+    var defaultFolder: String?
+    /// Settings › AI models: how Automatic picks (economy, balanced, quality) and the order of the subscriptions
+    /// (`by`: order or room). Optional: a server before them does not send them.
+    var routeMode: String?
+    var fallback: Fallback?
+    /// Settings › Your computer: when new tasks go to the computer (off, busy, prefer), how many at once (nil: no
+    /// limit) and retrying failed server-browser steps there first. `macTasks` null and missing both read as nil.
+    var useMac: String?
+    var macTasks: Int?
+    var captchaOnComputer: Bool?
+    /// Settings › Memory and Optional features (FeaturesView): how agents remember (taskdesk, native, off), the
+    /// person's own feature switches (a missing one is automatic), and what turns Developer and the Inbox on by
+    /// themselves. Optional: a server before them does not send them.
+    var memory: String?
+    var features: [String: Bool]?
+    var gitSeen: Bool?
+    var inboxUsed: Bool?
+    struct Fallback: Decodable, Equatable { var by: String; var order: [String] }
+}
+/// GET /api/speech/prefs: the person's dictation choices that Settings › Dictation edits on the phone.
+struct DictationPrefs: Decodable, Equatable {
+    struct Prefs: Decodable, Equatable {
+        var languages: [String]
+        var words: [SpeechWord]
+        var snippets: [SpeechSnippet]
+    }
+    var prefs: Prefs
+    var appLanguage: String
+}
+struct SpeechWord: Decodable, Equatable, Identifiable {
+    var term: String
+    var aliases: [String]
+    var learned: Bool?
+    var id: String { term }
+    /// What goes back to the server (a word keeps its aliases and its "learned" mark).
+    var json: [String: Any] {
+        var d: [String: Any] = ["term": term, "aliases": aliases]
+        if learned == true { d["learned"] = true }
+        return d
+    }
+}
+struct SpeechSnippet: Decodable, Equatable, Identifiable {
+    var cue: String
+    var text: String
+    var id: String { cue }
+    var json: [String: Any] { ["cue": cue, "text": text] }
+}
+/// GET /api/profile-picture: `mode` is upload, sso or initials; `sso`: the sign-in account has a picture to use.
+struct ProfilePictureState: Decodable, Equatable { var mode: String; var sso: Bool }
 /// The person's Mac as the server sees it (only what the app shows).
 struct MacPage: Decodable {
     struct Node: Decodable { var name: String }
@@ -307,6 +365,10 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     /// A passkey OK on a page of another site (ask_user `approval`, server/approval.ts): opens in a Safari sheet.
     var approval: ApprovalInfo?
     var media: [String]?
+    /// Questions on an ask card's options or a done card's next steps, and the agent's answers (server/cardqa.ts).
+    var qa: [CardQuestion]?
+    /// A person's question on a card (server/cardqa.ts): the card shows it with its answer, so the chat leaves the bubble out.
+    var cardQ: CardQRef?
     var answered: Bool?
     /// The orchestrator answered it in the person's place, not the person: "Answered by Taskdesk".
     var byOrchestrator: Bool?
@@ -419,8 +481,12 @@ struct MeshDevice: Decodable, Identifiable, Hashable {
     var ip: String?
     var online: Bool
     var lastSeen: String?
+    /// The place id when the server found this device to be the person's computer running tasks (shown once, as that place; DeviceGroups.swift).
+    var place: String?
 }
 /// POST /api/mesh/shares: the share made for a port of the server (only its id is needed here).
+/// GET /api/mesh/shares: one shared link (web/api.ts `MeshShare`); `link` is its `taskdesk://netshare/<id>`.
+struct MeshShareItem: Decodable, Identifiable, Equatable { var id: String; var port: Int; var label: String; var people: [String]; var link: String }
 struct MeshShareMade: Decodable { var share: Share; struct Share: Decodable { var id: String } }
 /// POST /api/mesh/join: the one-time code (valid once, until `expires`).
 struct MeshJoin: Decodable { var code: String; var expires: String }
@@ -1262,6 +1328,37 @@ struct API {
         return r.on
     }
 
+    /// Settings › Tasks and replies: the person's own switches and default folder (settings.ts, GET/POST /api/settings/personal).
+    func personalSettings() async throws -> PersonalSettings {
+        try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", timeout: 15))
+    }
+    /// Saves one of them (`key`: smartOrder, bots, onlyMine, sameTask, quietFyi, fullContext, captchaOnComputer with a Bool;
+    /// defaultFolder with a path or NSNull; routeMode and useMac with a String; macTasks with an Int or NSNull; fallback with
+    /// `["by": …]` or `["order": […]]`) and answers all of them as the server has them.
+    func setPersonal(_ key: String, _ value: Any) async throws -> PersonalSettings {
+        try JSONDecoder().decode(PersonalSettings.self, from: await send("/api/settings/personal", method: "POST", body: [key: value], timeout: 15))
+    }
+
+    /// Settings › Dictation: the person's languages, dictionary and snippets (speech/prefs.ts, GET /api/speech/prefs).
+    func dictationPrefs() async throws -> DictationPrefs {
+        try JSONDecoder().decode(DictationPrefs.self, from: await send("/api/speech/prefs", timeout: 15))
+    }
+    /// Saves some of them (`languages`, `language`, `words`, `snippets`) and answers all of them.
+    func saveDictationPrefs(_ patch: [String: Any]) async throws -> DictationPrefs.Prefs {
+        struct Saved: Decodable { var prefs: DictationPrefs.Prefs }
+        return try JSONDecoder().decode(Saved.self, from: await send("/api/speech/prefs", method: "POST", body: patch, timeout: 15)).prefs
+    }
+
+    /// Settings › Profile › Profile picture (shared server only): what is set.
+    func profilePicture() async throws -> ProfilePictureState {
+        try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", timeout: 15))
+    }
+    /// Uploads the person's own picture (a JPEG, a few hundred KB at most) or goes back to the sign-in account's (`sso`).
+    func setProfilePicture(jpeg: Data? = nil, sso: Bool = false) async throws -> ProfilePictureState {
+        let body: [String: Any] = sso ? ["mode": "sso"] : ["data": (jpeg ?? Data()).base64EncodedString()]
+        return try JSONDecoder().decode(ProfilePictureState.self, from: await send("/api/profile-picture", method: "POST", body: body, timeout: 30))
+    }
+
     /// Settings › Profile › Your name: the saved name back (the server cleans it).
     func setName(_ name: String) async throws -> String {
         struct R: Decodable { var name: String }
@@ -1284,6 +1381,13 @@ struct API {
     /// `kind`: "desktop" (a code to paste into the desktop app) or "phone" (a QR code another phone app scans).
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
     func meshRemove(_ id: String) async throws { _ = try await send("/api/mesh/devices/\(id)", method: "DELETE", timeout: 20) }
+    /// Settings › Environments › Shared links: the share links the person sees (GET /api/mesh/shares, server/meshshare.ts).
+    func meshShares() async throws -> [MeshShareItem] {
+        struct R: Decodable { var shares: [MeshShareItem] }
+        return try JSONDecoder().decode(R.self, from: await send("/api/mesh/shares", timeout: 15)).shares
+    }
+    /// Stops sharing a port (owner or admin; DELETE /api/mesh/shares/<id>).
+    func stopMeshShare(_ id: String) async throws { _ = try await send("/api/mesh/shares/\(id)", method: "DELETE", timeout: 20) }
 
     /// `note`: "option + note", the person's own text along with a picked option (server asks.ts withNote).
     /// `voice`: the id of a recording from `voice(wav:)`; `text` is then only the typed part (may be empty).

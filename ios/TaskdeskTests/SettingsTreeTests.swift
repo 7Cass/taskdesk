@@ -2,13 +2,14 @@ import XCTest
 @testable import Taskdesk
 
 /// One Settings for every app: SettingsTree.swift against web/settings.cases.json, the same spec web/settingstree.ts and
-/// the Android app's SettingsTree check. Only the entries whose `on` lists "ios" count (a group without `on` is on every
-/// app).
+/// the Android app's SettingsTree check. Only the entries whose `on` lists "ios" count (an entry without `on` is on every
+/// app), and only the pages of the sections the iPhone shows (a section still to be built here, `why: "later"`, has none
+/// yet: once it is on "ios", every row of its page is checked).
 final class SettingsTreeTests: XCTestCase {
     struct Spec: Decodable {
         struct Profile: Decodable { var id: String; var label: String; var sub: String; var on: [String] }
         struct Section: Decodable { var id: String; var label: String; var group: String; var on: [String] }
-        struct Row: Decodable { var label: String; var on: [String] }
+        struct Row: Decodable { var label: String; var on: [String]? }
         struct Group: Decodable { var title: String; var rows: [Row]; var on: [String]? }
         var groups: [String]
         var profile: Profile
@@ -42,14 +43,16 @@ final class SettingsTreeTests: XCTestCase {
     }
 
     func testPages() throws {
-        let pages = try spec().pages
+        let all = try spec()
+        let shown = Set([all.profile.id] + all.sections.filter { $0.on.contains("ios") }.map(\.id))
+        let pages = all.pages.filter { shown.contains($0.key) }
         XCTAssertEqual(Set(SettingsTree.pages.keys), Set(pages.keys))
         for (id, groups) in pages {
             let want = groups.filter { $0.on?.contains("ios") ?? true }
             let have = try XCTUnwrap(SettingsTree.pages[id], id)
             XCTAssertEqual(have.map(\.title), want.map(\.title), "\(id): group titles")
             for (h, w) in zip(have, want) {
-                XCTAssertEqual(h.rows, w.rows.filter { $0.on.contains("ios") }.map(\.label), "\(id) › \(w.title): rows")
+                XCTAssertEqual(h.rows, w.rows.filter { $0.on?.contains("ios") ?? true }.map(\.label), "\(id) › \(w.title): rows")
             }
         }
     }

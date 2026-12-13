@@ -138,10 +138,10 @@ final class Store: ObservableObject {
     private var projectsAt: Date?
     /// A background call that failed after the screen already showed it (a new task that did not start).
     @Published var failure: String?
-    /// The text of a new task that did not start: the New task sheet opens with it again.
+    /// Dictated text that came while New task was closed: the New task sheet opens with it.
     var newTaskDraft: String?
-    /// That task's id: sent again with the same text, it keeps the id, so the server never starts it twice.
-    var newTaskDraftId: String?
+    /// New tasks that did not start (NewTaskDrafts.swift): the next empty New task opens with the first of them.
+    @Published var waitingDrafts: [WaitingDraft] = []
     /// What another app shared (the share sheet, ShareInbox.swift): "Share to…" (SharePicker.swift) opens with it, and
     /// New task or the picked task's chat takes its text and files.
     @Published var shared: SharedDraft?

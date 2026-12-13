@@ -34,7 +34,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,6 +75,11 @@ import dev.taskdesk.mobile.api.Me
 import dev.taskdesk.mobile.api.ProviderUsage
 import dev.taskdesk.mobile.push.Push
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Whether Android shows this app's notifications, read again each time the app comes back (from system settings). */
 @Composable
@@ -120,6 +129,10 @@ internal fun ProfilePage(me: Me?, offline: Boolean, demo: Boolean, actions: Sett
                         .onFocusChanged { if (!it.isFocused) save() },
                 )
             }
+            // A shared server only (the web's): the picture everyone sees next to your tasks and messages.
+            if (me?.multiplayer == true) item {
+                ProfilePictureRow(actions.loadPicture, actions.savePicture, offline) { note = it }
+            }
             if (me?.multiplayer == true && me.name != null) item {
                 InfoRow(tr(SettingsTree.Profile.SIGNED_IN_AS), if (me.admin == true) "${me.name} · ${tr("admin")}" else me.name)
             }
@@ -147,11 +160,22 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
     val haptics by dev.taskdesk.mobile.Haptics.on.collectAsState()
     val full by dev.taskdesk.mobile.Wide.fullWidth(ctx).collectAsState()
     val b = SettingsTree.Behavior
+    val personal = rememberPersonalSettings(actions)
     SettingsPage(tr(SettingsTree.section("behavior").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            item { NoteRow(personal.note) }
             item { Head(tr(b.TASK_LIST)) }
+            item { PersonalSwitch(personal, "smartOrder", false, tr(b.SORT_URGENCY), tr("Quietly puts the most important tasks in Needs you at the top"), offline) }
             item { SwitchRow(tr(b.NEXT_TASK), tr("Off: the chat stays open and its note has a Next button. This device only."), autoNext, true, actions.autoNext) }
             if (me != null) item { SwitchRow(tr(b.WORKING_SEPARATELY), tr("On: the chips Needs you and Working. Off: one chip, Active. On all your devices."), me.workingChip, !offline, actions.workingChip) }
+            item { PersonalSwitch(personal, "bots", true, tr(b.SHOW_BOTS), tr("Bots: tasks with a job that wake up on their own; off hides them for you, your Bots keep waking up"), offline) }
+            // A shared server only (the web's): hides the Mine / Everyone switch.
+            if (me?.multiplayer == true) item { PersonalSwitch(personal, "onlyMine", false, tr(b.ONLY_MINE), tr("Hides the Mine / Everyone switch; your own setting"), offline) }
+
+            item { Head(tr(b.AGENTS)) }
+            item { DefaultFolderRow(personal, actions.folders, offline) }
+            item { SetFoot(tr("New tasks with the Automatic folder start here when your message names no project; a project you name still wins. None: your Source folder")) }
+            item { PersonalSwitch(personal, "sameTask", false, tr(b.SAME_TASK), tr("Agents start no new task for a follow-up and propose no splits"), offline) }
 
             item { Head(tr(b.INPUT)) }
             if (me != null) item { SwitchRow(tr(b.VOICE_INPUT), tr("The mic in the reply box and in New task. Off when you dictate with another tool. On all your devices."), me.voice != false, !offline, actions.voice) }
@@ -175,25 +199,37 @@ internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions:
                 )
             }
             item { SetFoot(tr("Quick link: a page one tap away in the task list (the building icon), e.g. your intranet. Empty: no button.") + " " + tr("This device only.")) }
+
+            item { Head(tr(b.ADVANCED)) }
+            item { PersonalSwitch(personal, "quietFyi", true, tr(b.QUIET_FYI), tr("On (default): a workflow run or a Bot's wake-up with only a low-impact report (an FYI, routine work) goes back to Scheduled or Bots; the report stays in its chat"), offline) }
+            item { Column { CompactRow(personal, offline) } }
             item { Spacer8() }
         }
     }
 }
 
-/** Settings › Dictation: who makes the final text of a dictation, and the phone's live preview while you speak. */
+/** Settings › Dictation: who makes the final text of a dictation, a test, the languages you speak, the phone's live preview
+ *  while you speak, and your dictionary and snippets. */
 @Composable
-internal fun VoicePage(me: Me?, isServer: Boolean, onBack: () -> Unit) {
+internal fun VoicePage(me: Me?, isServer: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val liveLang by dev.taskdesk.mobile.LiveText.language.collectAsState()
     val v = SettingsTree.Voice
+    val speech = rememberSpeechSettings(actions)
     SettingsPage(tr(SettingsTree.section("voice").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { Spacer8() }
             if (me?.voice == false) item { Plain(tr("Voice input is off: Settings › Tasks and replies.")) }
             // Android has one engine: Taskdesk makes the final text (on the server or your computer).
             item { InfoRow(tr(v.TRANSCRIBE_WITH), if (isServer) tr("Taskdesk (server)") else tr("Taskdesk (your computer)")) }
+            item { Column { TestDictationRow(actions.testDictation, offline) } }
+            item { Column { LanguagesRow(speech, offline) } }
             item { LanguageRow(liveLang) { dev.taskdesk.mobile.LiveText.set(ctx, it) } }
             item { SetFoot(tr("Live text: while you speak, this phone shows a quick preview; the final text from Taskdesk replaces it. This device only.")) }
+            item { NoteRow(speech.note) }
+            item { Column { DictionaryBlock(speech, offline) } }
+            item { Column { SnippetsBlock(speech, offline) } }
+            item { Spacer8() }
         }
     }
 }
@@ -214,12 +250,22 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
     LaunchedEffect(Unit) { actions.loadUsage() }
     val shown = SettingsRules.shownAccounts(accounts)
     val sections = SettingsRules.usageSections(shown, providers)
-    SettingsPage(tr(SettingsTree.section("accounts").key), onBack, actions = {
-        actions.addAccount?.let { a -> IconButton(onClick = a) { Icon(Icons.Filled.Add, tr("Add account")) } }
-    }) { pad ->
+    SettingsPage(tr(SettingsTree.section("accounts").key), onBack) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { if (!offline) actions.refreshUsage() }, modifier = Modifier.padding(pad).fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { Box(Modifier.height(4.dp)) }
+                // The spec's first block: Add provider (a Claude account or a provider's key), as the web's head.
+                actions.addAccount?.let { a ->
+                    item(key = "add") {
+                        UsageCardBox(Modifier.clickable(onClick = a)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Add, null, tint = p.inkMuted, modifier = Modifier.padding(end = 10.dp))
+                                Text(tr(SettingsTree.Accounts.ADD_PROVIDER), fontWeight = FontWeight.SemiBold, color = p.ink)
+                            }
+                        }
+                    }
+                }
+                if (actions.call != null) item(key = "top") { AiModelsTop(actions, accounts, providers, offline) }
                 if (accounts.isEmpty() && providers.isEmpty()) {
                     item { Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = p.inkFaint) } }
                 } else {
@@ -254,20 +300,112 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                 items(section.vendor.providers, key = { "p-" + it.id }) { pr -> ProviderCard(pr) }
                         }
                     }
-                    actions.addAccount?.let { a ->
-                        item(key = "add") {
-                            UsageCardBox(Modifier.clickable(onClick = a)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Add, null, tint = p.inkMuted, modifier = Modifier.padding(end = 10.dp))
-                                    Text(tr("Add an account or key"), fontWeight = FontWeight.SemiBold, color = p.ink)
-                                }
-                            }
-                        }
-                    }
                 }
                 item { Box(Modifier.height(16.dp)) }
             }
         }
+    }
+}
+
+/** Settings › AI models, the rest of the first block (the web's ModelsPage head): Preferred AI model, Automatic choice
+ *  prefers (only with Automatic) and Priority of usage of subscriptions (with two or more ready). The same calls as the
+ *  web: POST /api/use, and routeMode and fallback through /api/settings/personal; the state from /api/providers?fast=1. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean) {
+    val p = LocalPalette.current
+    val call = actions.call ?: return
+    val scope = rememberCoroutineScope()
+    val A = SettingsTree.Accounts
+    var use by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var mode by remember { mutableStateOf("balanced") }
+    var subs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var by by remember { mutableStateOf("order") }
+    var models by remember { mutableStateOf<List<dev.taskdesk.mobile.api.Model>>(emptyList()) }
+    var picking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    suspend fun load() {
+        runCatching { dev.taskdesk.mobile.api.json.parseToJsonElement(call("/api/providers?fast=1", "GET", null)).jsonObject }.onSuccess { o ->
+            use = (o["use"] as? JsonObject)?.let { u -> (u["provider"]?.jsonPrimitive?.contentOrNull ?: "auto") to (u["model"]?.jsonPrimitive?.contentOrNull ?: "auto") } ?: ("auto" to "auto")
+            o["routeMode"]?.jsonPrimitive?.contentOrNull?.let { mode = it }
+            (o["subscriptions"] as? JsonArray)?.let { a -> subs = a.mapNotNull { it.jsonPrimitive.contentOrNull } }
+            (o["fallback"] as? JsonObject)?.let { f -> f["by"]?.jsonPrimitive?.contentOrNull?.let { by = it } }
+        }.onFailure { error = it.message }
+    }
+    LaunchedEffect(Unit) {
+        load()
+        actions.models?.let { m -> runCatching { m() }.onSuccess { models = it } }
+    }
+    fun save(block: suspend () -> Unit) = scope.launch {
+        runCatching { block() }.onSuccess { error = null }.onFailure { error = it.message }
+        load()
+    }
+    val auto = use?.let { it.first == "auto" || it.second == "auto" } ?: true
+    val claudeReady = accounts.any { it.expired != true }
+    val ready = subs.filter { id -> (id == "claude" && claudeReady) || providers.any { it.id == id && it.ready } }
+    val nameOf = { id: String -> if (id == "claude") "Claude" else providers.firstOrNull { it.id == id }?.name ?: id } // i18n-ignore: a product name
+    val pickable = models.filter { m -> m.provider == "claude" || providers.any { it.id == m.provider && it.ready } }
+    val current = use?.takeIf { !auto }?.let { (pr, mo) -> pickable.firstOrNull { it.provider == pr && it.id == mo }?.label ?: mo }
+    UsageCardBox {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box {
+                Row(Modifier.fillMaxWidth().clickable(enabled = !offline) { picking = true }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr(A.PREFERRED_MODEL), color = p.ink, modifier = Modifier.weight(1f))
+                    Text(if (use == null) "…" else current ?: tr("Automatic"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) // i18n-ignore: loading
+                    Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
+                }
+                androidx.compose.material3.DropdownMenu(picking, { picking = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(tr("Automatic"), fontWeight = if (auto) FontWeight.SemiBold else null) }, onClick = {
+                        picking = false; use = "auto" to "auto"; save { call("/api/use", "POST", mapOf("provider" to "auto", "model" to "auto")) }
+                    })
+                    pickable.forEach { m ->
+                        val on = !auto && use?.first == m.provider && use?.second == m.id
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("${nameOf(m.provider)} · ${m.label}", fontWeight = if (on) FontWeight.SemiBold else null) }, onClick = { // i18n-ignore: names
+                            picking = false; use = m.provider to m.id; save { call("/api/use", "POST", mapOf("provider" to m.provider, "model" to m.id)) }
+                        })
+                    }
+                }
+            }
+            Text(tr("The model new tasks start on. Automatic picks one for each task by how hard it looks. A model you pick in a task wins there."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+        }
+        if (auto) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr(A.AUTOMATIC_PREFERS), color = p.ink)
+            val modes = listOf("economy" to "Economy", "balanced" to "Balanced", "quality" to "Quality") // i18n-ignore: translated below
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { i, (id, label) ->
+                    SegmentedButton(mode == id, { if (mode != id) { mode = id; save { actions.savePersonal?.invoke("routeMode", id) } } }, SegmentedButtonDefaults.itemShape(i, modes.size), enabled = !offline) { Text(tr(label), maxLines = 1) }
+                }
+            }
+            Text(tr("How often Automatic takes the strong model. Economy saves usage, Quality runs every task on the strong model."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+        }
+        if (ready.size > 1) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr(A.SUBSCRIPTION_ORDER), color = p.ink)
+            val ways = listOf("order" to "Your order", "room" to "Most room left") // i18n-ignore: translated below
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ways.forEachIndexed { i, (id, label) ->
+                    SegmentedButton(by == id, { if (by != id) { by = id; save { actions.savePersonal?.invoke("fallback", mapOf("by" to id)) } } }, SegmentedButtonDefaults.itemShape(i, ways.size), enabled = !offline) { Text(tr(label), maxLines = 1) }
+                }
+            }
+            ready.forEachIndexed { i, id ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${i + 1}. ${nameOf(id)}", color = p.ink, modifier = Modifier.weight(1f)) // i18n-ignore: a number and a name
+                    if (by == "order") {
+                        fun move(d: Int) {
+                            val l = ready.toMutableList(); val j = i + d
+                            if (j !in l.indices) return
+                            l[i] = l[j].also { l[j] = l[i] }
+                            val order = l + subs.filter { it !in l }
+                            subs = order
+                            save { actions.savePersonal?.invoke("fallback", mapOf("order" to order)) }
+                        }
+                        TextButton(onClick = { move(-1) }, enabled = !offline && i > 0) { Text(tr("Move up")) }
+                        TextButton(onClick = { move(1) }, enabled = !offline && i < ready.size - 1) { Text(tr("Move down")) }
+                    }
+                }
+            }
+            Text(if (by == "room") tr("Automatic picks among these, and when one runs out the next takes over: the one with the most usage left (your order breaks ties). Pay-per-use providers and local models only run when you pick them.") else tr("Automatic picks among these, and when one runs out the next takes over: the first one in this order with room. Pay-per-use providers and local models only run when you pick them."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
     }
 }
 
@@ -316,11 +454,11 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
         if (state == "limited") a.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (a.usage?.noFiveHour == true) {
-                Bar(tr("Week"), a.usage.sevenDay?.pct, a.usage.sevenDay?.resetsAt)
+                UsageBar(tr("Week"), a.usage.sevenDay?.pct, a.usage.sevenDay?.resetsAt)
                 Text(tr("Claude reports no 5-hour limit"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             } else {
-                Bar(tr("5 hours"), a.usage?.fiveHour?.pct, a.usage?.fiveHour?.resetsAt)
-                Bar(tr("Week"), a.usage?.sevenDay?.pct, a.usage?.sevenDay?.resetsAt)
+                UsageBar(tr("5 hours"), a.usage?.fiveHour?.pct, a.usage?.fiveHour?.resetsAt)
+                UsageBar(tr("Week"), a.usage?.sevenDay?.pct, a.usage?.sevenDay?.resetsAt)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -347,7 +485,7 @@ private fun ProviderCard(pr: ProviderUsage) {
             Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
         }
         limit?.resetsAt?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
-        if (groups.size == 1) groups[0].windows.forEach { w -> Bar(w.label, w.pct, w.resetsAt) }
+        if (groups.size == 1) groups[0].windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         else groups.forEachIndexed { i, g ->
             if (i > 0) androidx.compose.material3.HorizontalDivider(color = p.line)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -355,13 +493,13 @@ private fun ProviderCard(pr: ProviderUsage) {
                 if (g.limited) Badge(tr("Limited"), true)
             }
             if (g.limited) g.limitedUntil?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }
-            g.windows.forEach { w -> Bar(w.label, w.pct, w.resetsAt) }
+            g.windows.forEach { w -> UsageBar(w.label, w.pct, w.resetsAt) }
         }
     }
 }
 
 @Composable
-private fun Bar(label: String, pct: Double?, resetsAt: Double?) {
+internal fun UsageBar(label: String, pct: Double?, resetsAt: Double?) {
     val p = LocalPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
