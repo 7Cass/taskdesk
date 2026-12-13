@@ -1058,7 +1058,7 @@ export function App() {
   // a path in the chat go there while it is open (paneltabs.ts `instanceFor`).
   const lastInst = useRef<Record<string, Partial<Record<Tool, TabId>>>>({});
   /** The tab of `tool` a key, the agent or a link acts on in a task (one tool can be open in several tabs). */
-  const instanceOf = useCallback((taskId: string, tool: Tool): TabId => instanceFor(panelAllRef.current[taskId] ?? panelDefault(taskId), tool, lastInst.current[taskId]?.[tool]), [panelDefault]);
+  const instanceOf = useCallback((taskId: string, tool: Tool): TabId => instanceFor(panelAllRef.current.get(taskId) ?? panelDefault(taskId), tool, lastInst.current[taskId]?.[tool]), [panelDefault]);
   const changePanel = useCallback((taskId: string, fn: (s: PanelTabs) => PanelTabs) => {
     setPanelTabs((all) => {
       const was = all.get(taskId) ?? panelDefault(taskId);
@@ -3656,7 +3656,7 @@ export function App() {
   const openNewTool = useCallback((tool: Tool) => {
     const t = openTaskRef.current;
     if (!t) return null;
-    const id = nextInstance(panelAllRef.current[t] ?? panelDefault(t), tool);
+    const id = nextInstance(panelAllRef.current.get(t) ?? panelDefault(t), tool);
     const key = instKey(t, id);
     // A number used before starts empty (its state went with its tab; this clears anything left over).
     if (instOf(id) > 1) {

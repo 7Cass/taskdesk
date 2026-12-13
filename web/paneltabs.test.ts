@@ -157,5 +157,5 @@ test('keys and the agent act on the tool tab on screen, else the one shown last,
 
 test('readAll keeps the tabs of several instances and drops broken ones', () => {
   const raw = JSON.stringify({ t1: { tabs: ['preview', 'preview~2', 'files~3', 'preview~1', 'preview~x', 'bogus~2', 'file:a.md'], active: 'files~3', open: true } });
-  assert.deepEqual(readAll(raw).t1, { tabs: ['preview', 'preview~2', 'files~3', 'files'], active: 'files~3', open: true });
+  assert.deepEqual(readAll(raw).get('t1'), { tabs: ['preview', 'preview~2', 'files~3', 'files'], active: 'files~3', open: true });
 });
