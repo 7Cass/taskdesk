@@ -655,3 +655,9 @@ data class ChatEvent(
     @Serializable data class Repair(val state: String, val at: Double = 0.0, val why: String? = null)
     @Serializable data class Report(val at: Double = 0.0, val via: String = "", val url: String? = null, val status: String? = null)
 }
+
+/** GET /api/tasks/<id>/devservers (server/devservers.ts): the dev servers of the task's .taskdesk/launch.json and their state. */
+@Serializable data class DevServerList(val servers: List<DevServer> = emptyList())
+@Serializable data class DevServer(val name: String = "", val configured: Boolean = false, val running: Boolean = false, val port: Int? = null, val url: String? = null)
+/** POST …/devservers/<name>/start|restart: whether it runs now, its address, else why not. */
+@Serializable data class DevServerResult(val ok: Boolean = false, val url: String? = null, val error: String? = null)

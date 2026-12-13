@@ -564,7 +564,7 @@ struct TaskChat: View {
             seenPreviewAt = newest
             if let previewBeside { markPreviewSeen(p.at); previewBeside(p.url) }
         }
-        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.previews ?? [], api: store.api, start: previewStart) }
+        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.previews ?? [], api: store.api, taskId: taskId, start: previewStart) }
         // Links in the chat and on the cards: a path on the server opens its preview or says why it cannot (#1413).
         // One action for the chat's life (ChatModel): a new one on each build changed every message's environment.
         .environment(\.openURL, model.openURL { openLink($0) })

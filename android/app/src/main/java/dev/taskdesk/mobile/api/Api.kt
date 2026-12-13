@@ -414,6 +414,20 @@ class Api(private val pairing: Pairing) {
     suspend fun action(id: String, name: String, body: Map<String, Any?> = emptyMap()): String =
         send("/api/tasks/$id/$name", "POST", body)
 
+    /** The task's dev servers (GET /api/tasks/<id>/devservers, server/devservers.ts, docs/devservers.md): the Previews
+     *  list's Dev servers section. Only the task's owner may run them (routes/devservers.ts). */
+    suspend fun devServers(id: String): DevServerList =
+        json.decodeFromString(DevServerList.serializer(), send("/api/tasks/${enc(id)}/devservers"))
+
+    /** Start, restart or stop a dev server (POST …/devservers/<name>/start|restart|stop). Start and restart wait until
+     *  its port answers, up to about 60 s on the server: the slow client. */
+    suspend fun devServer(id: String, name: String, action: String): DevServerResult {
+        val path = "/api/tasks/${enc(id)}/devservers/${enc(name)}/$action"
+        val text = "{}"
+        val answer = sendRaw(path, "POST", text.toRequestBody(JSON_TYPE), slow = true, key = SendKeys.key("POST", path, text), keyBody = text)
+        return runCatching { json.decodeFromString(DevServerResult.serializer(), answer) }.getOrDefault(DevServerResult(ok = true))
+    }
+
     /** `model`: a model of `provider`, or "auto" (Automatic); null: the person's default. `voice`: a recording as the task.
      *  `id`: picked by the app, so the task shows before Taskdesk answers (the same id again is the same request).
      *  `incognito`: the agent runs in a box of its own (no folder, place or model). `id` is also the send's

@@ -428,6 +428,8 @@ class MainActivity : ComponentActivity() {
                                     cards = cardActions(id) { u -> liveUrl = u.orEmpty() },
                                     openBrowser = if (hasBrowser) ({ liveUrl = "" }) else null,
                                     openPreview = { pv -> preview = pv },
+                                    // The Previews list's dev servers (not in the demo).
+                                    previewApi = pairing?.takeUnless { it.isDemo }?.let { Api(it) },
                                     // With room beside the chat a page the agent opens shows there at once; else a banner offers it.
                                     previewBeside = split != null,
                                     me = me?.person,

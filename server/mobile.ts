@@ -413,6 +413,9 @@ export function allowed(method: string, parts: string[]): boolean {
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
   if (parts[1] === 'upload' && parts.length === 2) return method === 'POST';
   if (parts[1] === 'tasks' && parts.length === 4 && method === 'POST') return TASK_ACTIONS.has(parts[3]);
+  // The Previews list's dev servers (routes/devservers.ts, docs/devservers.md): the list with their state, and Start,
+  // Restart and Stop. The route lets only the task's owner run them (`can(…, 'terminal')`); their logs stay on the computer.
+  if (parts[1] === 'tasks' && parts[3] === 'devservers') return (parts.length === 4 && method === 'GET') || (parts.length === 6 && method === 'POST' && ['start', 'restart', 'stop'].includes(parts[5]));
   // The to-do list: the person's own to-dos and groups (todos.ts), all of it, as on the web.
   if (parts[1] === 'todos') return parts.length <= 4 && (method === 'GET' ? parts.length === 2 : ['POST', 'DELETE'].includes(method));
   // Issues (routes/issues.ts): the list, one issue, a new one and changes to one; groups, labels, delete and the

@@ -484,6 +484,27 @@ struct MeshDevice: Decodable, Identifiable, Hashable {
     /// The place id when the server found this device to be the person's computer running tasks (shown once, as that place; DeviceGroups.swift).
     var place: String?
 }
+/// GET /api/tasks/<id>/devservers (server/devservers.ts): the dev servers of the task's .taskdesk/launch.json and their state.
+struct DevServerList: Decodable { var servers: [DevServer] = [] }
+struct DevServer: Decodable, Hashable, Identifiable {
+    var name: String
+    var configured: Bool
+    var running: Bool
+    var port: Int?
+    var url: String?
+    var id: String { name }
+    private enum CodingKeys: String, CodingKey { case name, configured, running, port, url }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        configured = (try? c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
+        running = (try? c.decodeIfPresent(Bool.self, forKey: .running)) ?? false
+        port = try? c.decodeIfPresent(Int.self, forKey: .port)
+        url = try? c.decodeIfPresent(String.self, forKey: .url)
+    }
+}
+/// POST …/devservers/<name>/start|restart: whether it runs now, its address, else why not.
+struct DevServerResult: Decodable { var ok: Bool; var url: String? = nil; var error: String? = nil }
 /// POST /api/mesh/shares: the share made for a port of the server (only its id is needed here).
 /// GET /api/mesh/shares: one shared link (web/api.ts `MeshShare`); `link` is its `taskdesk://netshare/<id>`.
 struct MeshShareItem: Decodable, Identifiable, Equatable { var id: String; var port: Int; var label: String; var people: [String]; var link: String }
@@ -1102,6 +1123,26 @@ struct API {
     func shareMeshPort(_ port: Int) async throws -> String {
         let data = try await send("/api/mesh/shares", method: "POST", body: ["port": port, "label": "Port \(port)"]) // i18n-ignore: the share's name on the server
         return try JSONDecoder().decode(MeshShareMade.self, from: data).share.id
+    }
+
+    /// The task's dev servers (GET /api/tasks/<id>/devservers, server/devservers.ts, docs/devservers.md): the Previews
+    /// list's Dev servers section. Only the task's owner may run them (routes/devservers.ts).
+    func devServers(_ task: String) async throws -> DevServerList {
+        try JSONDecoder().decode(DevServerList.self, from: await send("/api/tasks/\(API.pathPart(task))/devservers"))
+    }
+
+    /// Start, restart or stop a dev server (POST …/devservers/<name>/start|restart|stop). Start and restart wait until
+    /// its port answers, up to about 60 s on the server.
+    func devServer(_ task: String, _ name: String, _ action: String) async throws -> DevServerResult {
+        let data = try await send("/api/tasks/\(API.pathPart(task))/devservers/\(API.pathPart(name))/\(action)", method: "POST", body: [:], timeout: 75)
+        return (try? JSONDecoder().decode(DevServerResult.self, from: data)) ?? DevServerResult(ok: true)
+    }
+
+    /// One path segment, percent-encoded (a dev server's name may hold spaces).
+    static func pathPart(_ s: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?#")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     /// A request's path for the error log (ErrorLog, bug reports): without its query.
