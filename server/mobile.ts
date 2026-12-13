@@ -414,7 +414,8 @@ export function allowed(method: string, parts: string[]): boolean {
   if (parts[1] === 'upload' && parts.length === 2) return method === 'POST';
   if (parts[1] === 'tasks' && parts.length === 4 && method === 'POST') return TASK_ACTIONS.has(parts[3]);
   // The Previews list's dev servers (routes/devservers.ts, docs/devservers.md): the list with their state, and Start,
-  // Restart and Stop. The route lets only the task's owner run them (`can(…, 'terminal')`); their logs stay on the computer.
+  // Restart and Stop. The route lets only the task's owner run them (`can(…, 'terminal')`); the full logs call
+  // stays off the phone (a failed start still answers with its last lines, to the owner only).
   if (parts[1] === 'tasks' && parts[3] === 'devservers') return (parts.length === 4 && method === 'GET') || (parts.length === 6 && method === 'POST' && ['start', 'restart', 'stop'].includes(parts[5]));
   // The to-do list: the person's own to-dos and groups (todos.ts), all of it, as on the web.
   if (parts[1] === 'todos') return parts.length <= 4 && (method === 'GET' ? parts.length === 2 : ['POST', 'DELETE'].includes(method));

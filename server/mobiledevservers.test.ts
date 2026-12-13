@@ -28,5 +28,8 @@ test('the rest of the dev servers API stays off the phone', () => {
     ['POST', '/api/tasks/t1/devservers/web/start/x'],
     ['GET', '/api/tasks/t1/devservers/web/start/x'],
     ['GET', '/api/devservers'],
+    // As the listener reads it (new URL resolves dot segments first): traversal ends on another path.
+    ['POST', new URL('http://x/api/tasks/t1/devservers/%2e%2e/start').pathname],
+    ['POST', new URL('http://x/api/tasks/t1/devservers/../../x').pathname],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });
